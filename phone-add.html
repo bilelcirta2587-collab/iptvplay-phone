@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IPTV PLAY — إضافة قائمة</title>
+<style>body{font-family:sans-serif;background:#07122b;color:#fff;padding:24px}input{display:block;width:100%;padding:14px;margin:10px 0;border-radius:12px;border:1px solid #38bdf8;background:#0b1e42;color:#fff;font-size:18px;box-sizing:border-box}button{width:100%;padding:16px;border:0;border-radius:12px;background:#35a7ff;color:#fff;font-size:20px;font-weight:700}</style>
+</head><body>
+<h2>إضافة قائمة إلى التلفاز 🔒</h2>
+<p>البيانات تُشفَّر في هاتفك قبل الإرسال. الوسيط لا يرى إلا رموزاً مشفرة.</p>
+<input id="server" placeholder="Server http://...">
+<input id="username" placeholder="Username">
+<input id="password" type="password" placeholder="Password">
+<input id="m3u" placeholder="أو رابط M3U">
+<button id="send">إرسال مشفراً إلى التلفاز</button>
+<p id="msg"></p>
+<script>
+function chacha20(key, nonce, counter, data) {
+  function rotl(v, c) { return (v << c) | (v >>> (32 - c)); }
+  function qr(s, a, b, c, d) {
+    s[a] = (s[a] + s[b]) | 0; s[d] = rotl(s[d] ^ s[a], 16);
+    s[c] = (s[c] + s[d]) | 0; s[b] = rotl(s[b] ^ s[c], 12);
+    s[a] = (s[a] + s[b]) | 0; s[d] = rotl(s[d] ^ s[a], 8);
+    s[c] = (s[c] + s[d]) | 0; s[b] = rotl(s[b] ^ s[c], 7);
+  }
+  function load32(b, i) { return b[i] | (b[i+1] << 8) | (b[i+2] << 16) | (b[i+3] << 24); }
+  var consts = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574];
+  var out = new Uint8Array(data.length);
+  var block = 0;
+  for (var off = 0; off < data.length; off += 64) {
+    var st = new Int32Array(16);
+    st[0]=consts[0]; st[1]=consts[1]; st[2]=consts[2]; st[3]=consts[3];
+    for (var i = 0; i < 8; i++) st[4+i] = load32(key, i*4);
+    st[12] = (counter + block) | 0;
+    for (var j = 0; j < 3; j++) st[13+j] = load32(nonce, j*4);
+    var w = new Int32Array(st);
+    for (var r = 0; r < 10; r++) {
+      qr(w,0,4,8,12); qr(w,1,5,9,13); qr(w,2,6,10,14); qr(w,3,7,11,15);
+      qr(w,0,5,10,15); qr(w,1,6,11,12); qr(w,2,7,8,13); qr(w,3,4,9,14);
+    }
+    for (var k = 0; k < 64 && off + k < data.length; k++) {
+      var word = (w[k >> 2] + st[k >> 2]) | 0;
+      out[off+k] = data[off+k] ^ ((word >>> ((k & 3) * 8)) & 0xff);
+    }
+    block++;
+  }
+  return out;
+}
+function b64uEncode(bytes) {
+  var s = ''; bytes.forEach(function (b) { s += String.fromCharCode(b); });
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function b64uDecode(str) {
+  str = str.replace(/-/g, '+').replace(/_/g, '/');
+  while (str.length % 4) str += '=';
+  var s = atob(str), out = new Uint8Array(s.length);
+  for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+document.getElementById('send').onclick = function () {
+  var frag = location.hash.slice(1);
+  var dot = frag.indexOf('.');
+  if (dot < 0) { document.getElementById('msg').textContent = 'رابط غير صالح — صوّر QR من التلفاز'; return; }
+  var topic = frag.slice(0, dot);
+  var key = b64uDecode(frag.slice(dot + 1));
+  var data = {
+    server: document.getElementById('server').value.trim(),
+    username: document.getElementById('username').value.trim(),
+    password: document.getElementById('password').value,
+    m3u: document.getElementById('m3u').value.trim()
+  };
+  var plain = new TextEncoder().encode(JSON.stringify(data));
+  var nonce = new Uint8Array(12);
+  crypto.getRandomValues(nonce);
+  var cipher = chacha20(key, nonce, 1, plain);
+  var packed = new Uint8Array(12 + cipher.length);
+  packed.set(nonce); packed.set(cipher, 12);
+  fetch('https://ntfy.sh/' + topic, { method: 'POST', body: b64uEncode(packed) })
+    .then(function () { document.getElementById('msg').textContent = 'تم الإرسال مشفراً ✅ شوف التلفاز'; })
+    .catch(function () { document.getElementById('msg').textContent = 'فشل الإرسال'; });
+};
+</script></body></html>
