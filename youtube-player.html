@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bayan Player — YouTube</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  #stage { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+  #stage iframe { width: 100%; height: 100%; border: 0; display: block; }
+  #note { position: absolute; left: 0; right: 0; top: 46%; text-align: center;
+          color: #d6eaff; font: 700 22px Arial, sans-serif; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="note">Loading…</div>
+<script>
+/* Bayan Player hosted YouTube page (own code, v3.9.6).
+   Why hosted: a Tizen widget has no web origin, so YouTube refuses a
+   direct embed (Error 153). This page lives on a real HTTPS origin and
+   runs the OFFICIAL YouTube IFrame API; the TV app embeds this page and
+   talks to it with postMessage. Ads stay intact, nothing is extracted.
+   Protocol (ours): fragment carries v=<videoId>&k=<session token>&
+   start=<seconds>&vol=<0-100>. Parent commands arrive as
+   {bayanYt:'cmd', k:token, action:'play'|'pause'|'toggle'|'seekBy'|
+   'seekTo'|'volume'|'mute'|'unmute'|'quality'|'load'|'destroy', value:n}
+   and events go back as {bayanYt:'evt', k:token, type:'ready'|'state'|
+   'tick'|'ended'|'error', state, time, duration, code, ad}.
+   The token guards commands because the TV parent presents an opaque
+   (file/widget) origin we cannot whitelist. */
+(function () {
+  var params = {};
+  var raw = (location.hash || '').replace(/^#/, '');
+  raw.split('&').forEach(function (pair) {
+    var i = pair.indexOf('=');
+    if (i > 0) params[pair.slice(0, i)] = decodeURIComponent(pair.slice(i + 1));
+  });
+  var videoId = /^[A-Za-z0-9_-]{6,20}$/.test(params.v || '') ? params.v : '';
+  var token = String(params.k || '');
+  var startAt = Math.max(0, parseFloat(params.start) || 0);
+  var volume = Math.min(100, Math.max(0, parseInt(params.vol, 10) || 100));
+  var player = null, ready = false, tickTimer = null, lastState = -1;
+  var mutedKickDone = false, startedAt = Date.now();
+
+  function send(type, extra) {
+    var msg = { bayanYt: 'evt', k: token, type: type };
+    if (extra) for (var key in extra) msg[key] = extra[key];
+    try { window.parent.postMessage(msg, '*'); } catch (e) {}
+  }
+  function snapshot() {
+    var time = 0, duration = 0, state = lastState, ad = false;
+    try {
+      if (player && player.getCurrentTime) time = player.getCurrentTime() || 0;
+      if (player && player.getDuration) duration = player.getDuration() || 0;
+      if (player && player.getPlayerState) state = player.getPlayerState();
+      if (player && player.getVideoData) {
+        var data = player.getVideoData() || {};
+        if (data.video_id && videoId && data.video_id !== videoId) ad = true;
+      }
+    } catch (e) {}
+    return { state: state, time: time, duration: duration, ad: ad };
+  }
+  function startTicks() {
+    if (tickTimer) return;
+    tickTimer = setInterval(function () {
+      var s = snapshot();
+      send('tick', s);
+      if (!mutedKickDone && s.time <= 0.05 && Date.now() - startedAt > 3000) {
+        mutedKickDone = true;
+        try { player.mute(); player.playVideo(); } catch (e) {}
+        setTimeout(function () {
+          try { player.unMute(); player.setVolume(volume); } catch (e2) {}
+        }, 1600);
+      }
+    }, 250);
+  }
+
+  window.onYouTubeIframeAPIReady = function () {
+    if (!videoId) { send('error', { code: 2 }); return; }
+    player = new YT.Player('stage', {
+      width: '100%', height: '100%', videoId: videoId,
+      playerVars: {
+        autoplay: 1, controls: 0, rel: 0, playsinline: 1,
+        modestbranding: 1, iv_load_policy: 3, fs: 0,
+        start: Math.floor(startAt), origin: location.origin
+      },
+      events: {
+        onReady: function () {
+          ready = true;
+          var note = document.getElementById('note');
+          if (note) note.style.display = 'none';
+          try { player.setVolume(volume); player.playVideo(); } catch (e) {}
+          send('ready', snapshot());
+          startTicks();
+        },
+        onStateChange: function (ev) {
+          lastState = ev.data;
+          var s = snapshot(); s.state = ev.data;
+          send(ev.data === 0 ? 'ended' : 'state', s);
+        },
+        onError: function (ev) {
+          send('error', { code: ev.data, state: lastState });
+        }
+      }
+    });
+  };
+
+  window.addEventListener('message', function (ev) {
+    var d = ev.data;
+    if (!d || d.bayanYt !== 'cmd' || !token || d.k !== token) return;
+    if (!player || !ready) return;
+    var value = parseFloat(d.value);
+    try {
+      switch (d.action) {
+        case 'play': player.playVideo(); break;
+        case 'pause': player.pauseVideo(); break;
+        case 'toggle':
+          if (player.getPlayerState() === 1) player.pauseVideo();
+          else player.playVideo();
+          break;
+        case 'seekBy':
+          player.seekTo(Math.max(0, (player.getCurrentTime() || 0) + (value || 0)), true);
+          break;
+        case 'seekTo': player.seekTo(Math.max(0, value || 0), true); break;
+        case 'volume':
+          volume = Math.min(100, Math.max(0, value || 0));
+          player.setVolume(volume);
+          if (volume > 0) player.unMute();
+          break;
+        case 'mute': player.mute(); break;
+        case 'unmute': player.unMute(); player.setVolume(volume); break;
+        case 'quality':
+          if (player.setPlaybackQuality) player.setPlaybackQuality(String(d.value || 'hd720'));
+          break;
+        case 'load':
+          if (/^[A-Za-z0-9_-]{6,20}$/.test(String(d.value || ''))) {
+            videoId = String(d.value); startedAt = Date.now(); mutedKickDone = false;
+            player.loadVideoById(videoId, 0);
+          }
+          break;
+        case 'destroy':
+          if (tickTimer) clearInterval(tickTimer);
+          player.destroy();
+          break;
+      }
+    } catch (e) {}
+  });
+
+  var tag = document.createElement('script');
+  tag.src = 'https://www.youtube.com/iframe_api';
+  tag.onerror = function () { send('error', { code: -1 }); };
+  document.head.appendChild(tag);
+})();
+</script>
+</body>
+</html>
