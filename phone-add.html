@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>IPTV PLAY — إضافة قائمة</title>
+<title>Bayan Player — إضافة قائمة</title>
 <style>body{font-family:sans-serif;background:#07122b;color:#fff;padding:24px}input{display:block;width:100%;padding:14px;margin:10px 0;border-radius:12px;border:1px solid #38bdf8;background:#0b1e42;color:#fff;font-size:18px;box-sizing:border-box}button{width:100%;padding:16px;border:0;border-radius:12px;background:#35a7ff;color:#fff;font-size:20px;font-weight:700}</style>
 </head><body>
 <h2>إضافة قائمة إلى التلفاز 🔒</h2>
@@ -56,9 +56,10 @@ function b64uDecode(str) {
   return out;
 }
 document.getElementById('send').onclick = function () {
+  var msg = document.getElementById('msg');
   var frag = location.hash.slice(1);
   var dot = frag.indexOf('.');
-  if (dot < 0) { document.getElementById('msg').textContent = 'رابط غير صالح — صوّر QR من التلفاز'; return; }
+  if (dot < 0) { msg.textContent = 'رابط غير صالح — صوّر QR من التلفاز'; return; }
   var topic = frag.slice(0, dot);
   var key = b64uDecode(frag.slice(dot + 1));
   var data = {
@@ -67,14 +68,45 @@ document.getElementById('send').onclick = function () {
     password: document.getElementById('password').value,
     m3u: document.getElementById('m3u').value.trim()
   };
+  if (!data.server && !data.m3u) { msg.textContent = 'دخّل السيرفر ولا رابط M3U'; return; }
   var plain = new TextEncoder().encode(JSON.stringify(data));
   var nonce = new Uint8Array(12);
   crypto.getRandomValues(nonce);
   var cipher = chacha20(key, nonce, 1, plain);
   var packed = new Uint8Array(12 + cipher.length);
   packed.set(nonce); packed.set(cipher, 12);
-  fetch('https://ntfy.sh/' + topic, { method: 'POST', body: b64uEncode(packed) })
-    .then(function () { document.getElementById('msg').textContent = 'تم الإرسال مشفراً ✅ شوف التلفاز'; })
-    .catch(function () { document.getElementById('msg').textContent = 'فشل الإرسال'; });
+  var body = b64uEncode(packed);
+  /* Relays (v3.9.5): ntfy.sh refuses browser publishing (HTTP 403), so try
+     instances that accept it, in order. The payload is ChaCha20 ciphertext;
+     the key never leaves this page fragment, relays see scrambled bytes. */
+  var relays = ['https://ntfy.envs.net', 'https://ntfy.adminforge.de', 'https://ntfy.sh'];
+  var btn = document.getElementById('send');
+  btn.disabled = true;
+  function attempt(i) {
+    if (i >= relays.length) {
+      btn.disabled = false;
+      msg.textContent = 'فشل الإرسال — تأكد من الإنترنت وعاود المحاولة';
+      return;
+    }
+    msg.textContent = 'جاري الإرسال المشفر... (' + (i + 1) + '/' + relays.length + ')';
+    var ctrl = ('AbortController' in window) ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 15000) : null;
+    fetch(relays[i] + '/' + topic, { method: 'POST', body: body, signal: ctrl ? ctrl.signal : undefined })
+      .then(function (r) {
+        if (timer) clearTimeout(timer);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        btn.disabled = false;
+        msg.textContent = 'تم الإرسال مشفراً ✅ شوف التلفاز';
+      })
+      .catch(function () { if (timer) clearTimeout(timer); attempt(i + 1); });
+  }
+  attempt(0);
 };
 </script></body></html>
+
+
+
+
+
+
+
