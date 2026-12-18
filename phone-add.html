@@ -2,10 +2,15 @@
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bayan Player — إضافة قائمة</title>
-<style>body{font-family:sans-serif;background:#07122b;color:#fff;padding:24px}input{display:block;width:100%;padding:14px;margin:10px 0;border-radius:12px;border:1px solid #38bdf8;background:#0b1e42;color:#fff;font-size:18px;box-sizing:border-box}button{width:100%;padding:16px;border:0;border-radius:12px;background:#35a7ff;color:#fff;font-size:20px;font-weight:700}</style>
+<style>body{font-family:sans-serif;background:#07122b;color:#fff;padding:24px}input{display:block;width:100%;padding:14px;margin:10px 0;border-radius:12px;border:1px solid #38bdf8;background:#0b1e42;color:#fff;font-size:18px;box-sizing:border-box;direction:ltr;text-align:left}button{width:100%;padding:16px;border:0;border-radius:12px;background:#35a7ff;color:#fff;font-size:20px;font-weight:700}.langs{display:flex;gap:8px;justify-content:center;margin-bottom:16px;direction:ltr}.langs button{width:auto;padding:8px 18px;font-size:16px;background:#0b1e42;border:1px solid #38bdf8;color:#fff}.langs button.on{background:#35a7ff}</style>
 </head><body>
-<h2>إضافة قائمة إلى التلفاز 🔒</h2>
-<p>البيانات تُشفَّر في هاتفك قبل الإرسال. الوسيط لا يرى إلا رموزاً مشفرة.</p>
+<div class="langs">
+<button type="button" data-lang="en">English</button>
+<button type="button" data-lang="ar">العربية</button>
+<button type="button" data-lang="fr">Français</button>
+</div>
+<h2 id="title">إضافة قائمة إلى التلفاز 🔒</h2>
+<p id="note">البيانات تُشفَّر في هاتفك قبل الإرسال. الوسيط لا يرى إلا رموزاً مشفرة.</p>
 <input id="server" placeholder="Server http://...">
 <input id="username" placeholder="Username">
 <input id="password" type="password" placeholder="Password">
@@ -13,6 +18,98 @@
 <button id="send">إرسال مشفراً إلى التلفاز</button>
 <p id="msg"></p>
 <script>
+/* i18n (2026-12-18): EN / AR / FR. Switcher at top, choice kept in
+   localStorage, first open follows the browser language. Arabic is RTL,
+   EN/FR LTR; the input fields always stay LTR for server/credentials.
+   Crypto, relays and payload below are unchanged. */
+var STR = {
+  ar: {
+    docTitle: 'Bayan Player — إضافة قائمة',
+    title: 'إضافة قائمة إلى التلفاز 🔒',
+    note: 'البيانات تُشفَّر في هاتفك قبل الإرسال. الوسيط لا يرى إلا رموزاً مشفرة.',
+    server: 'Server http://...',
+    username: 'Username',
+    password: 'Password',
+    m3u: 'أو رابط M3U',
+    send: 'إرسال مشفراً إلى التلفاز',
+    badLink: 'رابط غير صالح — صوّر QR من التلفاز',
+    needInput: 'دخّل السيرفر ولا رابط M3U',
+    sending: 'جاري الإرسال المشفر...',
+    sent: 'تم الإرسال مشفراً ✅ شوف التلفاز',
+    failed: 'فشل الإرسال — تأكد من الإنترنت وعاود المحاولة'
+  },
+  en: {
+    docTitle: 'Bayan Player — Add a playlist',
+    title: 'Add a playlist to the TV 🔒',
+    note: 'Your details are encrypted on your phone before sending. The relay only ever sees scrambled data.',
+    server: 'Server http://...',
+    username: 'Username',
+    password: 'Password',
+    m3u: 'Or an M3U link',
+    send: 'Send encrypted to the TV',
+    badLink: 'Invalid link — scan the QR code on the TV',
+    needInput: 'Enter the server or an M3U link',
+    sending: 'Sending encrypted...',
+    sent: 'Sent encrypted ✅ Check the TV',
+    failed: 'Sending failed — check your internet and try again'
+  },
+  fr: {
+    docTitle: 'Bayan Player — Ajouter une liste',
+    title: 'Ajouter une liste à la TV 🔒',
+    note: 'Vos données sont chiffrées sur votre téléphone avant l\u2019envoi. Le relais ne voit que des données brouillées.',
+    server: 'Serveur http://...',
+    username: 'Nom d\u2019utilisateur',
+    password: 'Mot de passe',
+    m3u: 'Ou un lien M3U',
+    send: 'Envoyer chiffré à la TV',
+    badLink: 'Lien invalide — scannez le QR code sur la TV',
+    needInput: 'Entrez le serveur ou un lien M3U',
+    sending: 'Envoi chiffré en cours...',
+    sent: 'Envoyé chiffré ✅ Regardez la TV',
+    failed: 'Échec de l\u2019envoi — vérifiez votre connexion et réessayez'
+  }
+};
+var lang = 'ar';
+try {
+  var saved = localStorage.getItem('bayanPhoneLang');
+  if (saved && STR[saved]) lang = saved;
+  else {
+    var nav = (navigator.language || '').toLowerCase();
+    lang = nav.indexOf('ar') === 0 ? 'ar' : nav.indexOf('fr') === 0 ? 'fr' : 'en';
+  }
+} catch (e) {}
+function T() { return STR[lang]; }
+var msgKey = '', msgSuffix = '';
+function setMsg(key, suffix) {
+  msgKey = key; msgSuffix = suffix || '';
+  document.getElementById('msg').textContent = key ? T()[key] + msgSuffix : '';
+}
+function applyLang(l) {
+  lang = STR[l] ? l : 'en';
+  try { localStorage.setItem('bayanPhoneLang', lang); } catch (e) {}
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  document.title = T().docTitle;
+  document.getElementById('title').textContent = T().title;
+  document.getElementById('note').textContent = T().note;
+  document.getElementById('server').placeholder = T().server;
+  document.getElementById('username').placeholder = T().username;
+  document.getElementById('password').placeholder = T().password;
+  document.getElementById('m3u').placeholder = T().m3u;
+  document.getElementById('send').textContent = T().send;
+  if (msgKey) setMsg(msgKey, msgSuffix);
+  var btns = document.querySelectorAll('.langs button');
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].className = btns[i].getAttribute('data-lang') === lang ? 'on' : '';
+  }
+}
+(function () {
+  var btns = document.querySelectorAll('.langs button');
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].onclick = function () { applyLang(this.getAttribute('data-lang')); };
+  }
+  applyLang(lang);
+})();
 function chacha20(key, nonce, counter, data) {
   function rotl(v, c) { return (v << c) | (v >>> (32 - c)); }
   function qr(s, a, b, c, d) {
@@ -59,7 +156,7 @@ document.getElementById('send').onclick = function () {
   var msg = document.getElementById('msg');
   var frag = location.hash.slice(1);
   var dot = frag.indexOf('.');
-  if (dot < 0) { msg.textContent = 'رابط غير صالح — صوّر QR من التلفاز'; return; }
+  if (dot < 0) { setMsg('badLink'); return; }
   var topic = frag.slice(0, dot);
   var key = b64uDecode(frag.slice(dot + 1));
   var data = {
@@ -68,7 +165,7 @@ document.getElementById('send').onclick = function () {
     password: document.getElementById('password').value,
     m3u: document.getElementById('m3u').value.trim()
   };
-  if (!data.server && !data.m3u) { msg.textContent = 'دخّل السيرفر ولا رابط M3U'; return; }
+  if (!data.server && !data.m3u) { setMsg('needInput'); return; }
   var plain = new TextEncoder().encode(JSON.stringify(data));
   var nonce = new Uint8Array(12);
   crypto.getRandomValues(nonce);
@@ -85,10 +182,10 @@ document.getElementById('send').onclick = function () {
   function attempt(i) {
     if (i >= relays.length) {
       btn.disabled = false;
-      msg.textContent = 'فشل الإرسال — تأكد من الإنترنت وعاود المحاولة';
+      setMsg('failed');
       return;
     }
-    msg.textContent = 'جاري الإرسال المشفر... (' + (i + 1) + '/' + relays.length + ')';
+    setMsg('sending', ' (' + (i + 1) + '/' + relays.length + ')');
     var ctrl = ('AbortController' in window) ? new AbortController() : null;
     var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 15000) : null;
     fetch(relays[i] + '/' + topic, { method: 'POST', body: body, signal: ctrl ? ctrl.signal : undefined })
@@ -96,17 +193,10 @@ document.getElementById('send').onclick = function () {
         if (timer) clearTimeout(timer);
         if (!r.ok) throw new Error('HTTP ' + r.status);
         btn.disabled = false;
-        msg.textContent = 'تم الإرسال مشفراً ✅ شوف التلفاز';
+        setMsg('sent');
       })
       .catch(function () { if (timer) clearTimeout(timer); attempt(i + 1); });
   }
   attempt(0);
 };
 </script></body></html>
-
-
-
-
-
-
-
