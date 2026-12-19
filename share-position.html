@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>عائلتي — مشاركة الموقع</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#0f172a;color:#f1f5f9}
+  header{padding:12px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  header h1{font-size:19px;margin:0;flex:1}
+  .langs button{background:#1e293b;color:#f1f5f9;border:1px solid #334155;border-radius:999px;
+    padding:6px 14px;font-size:14px;cursor:pointer}
+  .langs button.on{background:#2563eb;border-color:#2563eb}
+  #map{height:calc(100vh - 150px);min-height:340px}
+  #info{padding:12px 16px;font-size:15px;line-height:1.7}
+  .muted{color:#94a3b8}.bad{color:#fca5a5}.ok{color:#6ee7b7}
+  .avatar{background:#f97316;color:#fff;border-radius:14px;width:44px;height:44px;
+    display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px;
+    border:3px solid #0f172a;box-shadow:0 2px 10px rgba(0,0,0,.5)}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">📍 موقع مباشر — عائلتي</h1>
+  <div class="langs">
+    <button data-lang="ar">العربية</button><button data-lang="fr">Français</button><button data-lang="en">English</button>
+  </div>
+</header>
+<div id="map"></div>
+<div id="info" class="muted">…</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+// The decryption key lives ONLY in the URL fragment (#k=...), which
+// browsers never send to any server. Firebase stores ciphertext only;
+// decryption happens here, in the viewer's browser.
+var T = {
+  ar:{title:"📍 موقع مباشر — عائلتي",loading:"جاري تحميل الموقع المشفّر…",updated:"آخر تحديث",
+      battery:"البطارية",expires:"الرابط ينتهي في",expired:"انتهت صلاحية هذا الرابط أو توقفت المشاركة.",
+      error:"ما قدرناش نقراو الموقع. تأكد من الرابط ولا اطلب رابطاً جديداً.",
+      demo:"وضع تجريبي — موقع وهمي للعرض.",ago:"قبل",min:"دقيقة",now:"الآن",
+      note:"تشوف موقع شخص واحد برك، والرابط مؤقت ويقدر يوقف في أي وقت."},
+  fr:{title:"📍 Position en direct — Famille",loading:"Chargement de la position chiffrée…",
+      updated:"Dernière mise à jour",battery:"Batterie",expires:"Le lien expire le",
+      expired:"Ce lien a expiré ou le partage a été arrêté.",
+      error:"Impossible de lire la position. Vérifiez le lien ou demandez-en un nouveau.",
+      demo:"Mode démo — position fictive.",ago:"il y a",min:"min",now:"à l'instant",
+      note:"Vous voyez une seule personne; le lien est temporaire et peut être arrêté à tout moment."},
+  en:{title:"📍 Live position — Family",loading:"Loading encrypted position…",
+      updated:"Last update",battery:"Battery",expires:"Link expires",
+      expired:"This link has expired or sharing was stopped.",
+      error:"Could not read the position. Check the link or ask for a new one.",
+      demo:"Demo mode — fictional position.",ago:"",min:"min ago",now:"just now",
+      note:"You see one person only; the link is temporary and can be stopped anytime."}
+};
+var lang = (localStorage.getItem("fgShareLang") || (navigator.language||"ar").slice(0,2));
+if (!T[lang]) lang = "ar";
+var marker=null, lastPoint=null, lastState="loading";
+function setLang(l){ lang=l; localStorage.setItem("fgShareLang",l);
+  document.documentElement.lang=l; document.documentElement.dir=(l==="ar"?"rtl":"ltr");
+  document.getElementById("title").textContent=T[l].title;
+  document.querySelectorAll(".langs button").forEach(function(b){
+    b.classList.toggle("on", b.dataset.lang===l); });
+  render(lastPoint, lastState);
+}
+document.querySelectorAll(".langs button").forEach(function(b){
+  b.onclick=function(){ setLang(b.dataset.lang); }; });
+var params = new URLSearchParams(location.hash.slice(1));
+var shareId = params.get("s"), keyB64 = params.get("k"),
+    dbUrl = params.get("db"), exp = parseInt(params.get("exp")||"0",10);
+var map = L.map("map").setView([36.365,6.615],14);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+  {attribution:"© OpenStreetMap contributors",maxZoom:19}).addTo(map);
+function b64urlToBytes(s){ s=s.replace(/-/g,"+").replace(/_/g,"/");
+  while(s.length%4) s+="="; var bin=atob(s), out=new Uint8Array(bin.length);
+  for(var i=0;i<bin.length;i++) out[i]=bin.charCodeAt(i); return out; }
+function b64ToBytes(s){ var bin=atob(s), out=new Uint8Array(bin.length);
+  for(var i=0;i<bin.length;i++) out[i]=bin.charCodeAt(i); return out; }
+async function decryptPoint(cipherB64){
+  var key = await crypto.subtle.importKey("raw", b64urlToBytes(keyB64),
+    {name:"AES-GCM"}, false, ["decrypt"]);
+  var raw = b64ToBytes(cipherB64);
+  var plain = await crypto.subtle.decrypt({name:"AES-GCM", iv: raw.slice(0,12)}, key, raw.slice(12));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+function ago(ts){ var m=Math.floor((Date.now()-ts)/60000), t=T[lang];
+  if(m<1) return t.now; return (t.ago?t.ago+" ":"")+m+" "+t.min; }
+function render(p,state){
+  lastPoint=p; lastState=state; var t=T[lang], info=document.getElementById("info");
+  if(state==="expired"){ info.innerHTML='<span class="bad">'+t.expired+"</span>"; return; }
+  if(state==="error"){ info.innerHTML='<span class="bad">'+t.error+"</span>"; return; }
+  if(!p){ info.textContent=t.loading; return; }
+  var icon=L.divIcon({className:"",html:'<div class="avatar">'+
+    (p.name||"?").trim().charAt(0).toUpperCase()+"</div>",iconSize:[44,44],iconAnchor:[22,22]});
+  if(!marker){ marker=L.marker([p.lat,p.lon],{icon:icon}).addTo(map); map.setView([p.lat,p.lon],15); }
+  else { marker.setLatLng([p.lat,p.lon]); marker.setIcon(icon); }
+  info.innerHTML="<b>"+p.name+"</b> • "+t.updated+": "+ago(p.ts)+
+    (p.bat>=0 ? " • 🔋 "+t.battery+" "+p.bat+"%" : "")+
+    (exp? "<br><span class='muted'>"+t.expires+" "+
+      new Date(exp).toLocaleString(lang==="ar"?"ar-DZ":lang)+"</span>":"")+
+    (dbUrl==="demo" ? "<br><span class='ok'>"+t.demo+"</span>" : "")+
+    "<br><span class='muted'>"+t.note+"</span>";
+}
+var demoTick=0;
+async function poll(){
+  if(exp && Date.now()>=exp){ render(null,"expired"); return; }
+  try{
+    if(dbUrl==="demo"){
+      demoTick++;
+      render({name:"أمين (تجريبي)",lat:36.365+0.004*Math.sin(demoTick*0.3),
+        lon:6.615+0.005*Math.cos(demoTick*0.3),ts:Date.now(),bat:78},"ok");
+      return;
+    }
+    if(!shareId||!keyB64||!dbUrl){ render(null,"error"); return; }
+    var url=dbUrl.replace(/\/$/,"")+"/shares/"+encodeURIComponent(shareId)+".json";
+    var r=await fetch(url,{cache:"no-store"});
+    if(!r.ok){ render(null, (r.status===401||r.status===403) ? "expired" : "error"); return; }
+    var node=await r.json();
+    if(!node||!node.c){ render(null,"expired"); return; }
+    if(node.expires && Date.now()>=node.expires){ render(null,"expired"); return; }
+    render(await decryptPoint(node.c),"ok");
+  }catch(e){ render(null,"error"); }
+}
+setLang(lang); poll(); setInterval(poll,5000);
+</script>
+</body>
+</html>
